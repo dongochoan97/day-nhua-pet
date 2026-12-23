@@ -2761,6 +2761,21 @@ textarea {
   color: var(--ink-500);
 }
 
+.modal-saved-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #E8F6EE;
+  color: #16794B;
+  font-weight: 700;
+}
+
+.btn.is-loading,
+.btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
 .modal-summary {
   margin: 0 0 16px;
   padding: 14px;

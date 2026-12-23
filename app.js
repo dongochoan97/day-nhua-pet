@@ -8,8 +8,8 @@ const SHOP_CONFIG = {
   phoneDisplay: '0392.010.455',
   phoneRaw: '0392010455',
   zaloUrl: 'https://zalo.me/0392010455',
-  // Nếu bạn có Google Apps Script / Pancake / Telegram Webhook, dán URL vào đây:
-  webhookUrl: ''
+  // API nhận đơn trên Vercel (tự chuyển tiếp bảo mật về Google Sheets qua biến môi trường GOOGLE_SHEET_WEBHOOK_URL)
+  orderApiUrl: '/api/order'
 };
 
 /* Toàn bộ 6 cỡ dây thực tế tại kho */
@@ -669,9 +669,17 @@ function isValidVNPhone(raw) {
   return /^(0|\+84)[35789]\d{8}$/.test(cleaned);
 }
 
-function openOrderModal(code, summaryText) {
+function openOrderModal(code, summaryText, savedToSheet) {
   lastOrderText = summaryText;
   document.getElementById('modalOrderCode').textContent = code;
+  const subEl = document.querySelector('#orderModal .modal-sub');
+  if (subEl) {
+    if (savedToSheet) {
+      subEl.innerHTML = `Mã đơn: <strong id="modalOrderCode">${code}</strong> · <span class="modal-saved-badge">✓ Đã lưu đơn tự động về kho</span> — Kho sẽ gọi xác nhận sớm nhất!`;
+    } else {
+      subEl.innerHTML = `Mã đơn: <strong id="modalOrderCode">${code}</strong> · Bấm nút bên dưới để sao chép và gửi nhanh qua Zalo kho.`;
+    }
+  }
   document.getElementById('modalSummaryText').textContent = summaryText;
   document.getElementById('modalToast').textContent = '';
   document.getElementById('orderModal').hidden = false;
@@ -834,12 +842,22 @@ document.addEventListener('DOMContentLoaded', () => {
     errEl.hidden = true;
 
     const code = 'PET-' + String(Math.floor(1000 + Math.random() * 9000));
-    const lines = cartItems.map((item) => {
+    const itemDetails = cartItems.map((item) => {
       const v = VARIANT_MAP[item.key];
-      return `• ${item.qty} × ${v.label}: ${formatVND(v.price * item.qty)}`;
+      return {
+        key: item.key,
+        label: v.label,
+        qty: item.qty,
+        unitPrice: v.price,
+        lineTotal: v.price * item.qty
+      };
     });
-    const subtotal = cartItems.reduce((s, i) => s + VARIANT_MAP[i.key].price * i.qty, 0);
+    const lines = itemDetails.map(
+      (it) => `• ${it.qty} × ${it.label}: ${formatVND(it.lineTotal)}`
+    );
+    const subtotal = itemDetails.reduce((s, it) => s + it.lineTotal, 0);
     const allFree = cartItems.every((i) => VARIANT_MAP[i.key].freeShip);
+    const shippingText = allFree ? 'Bao ship toàn quốc' : 'Kho báo cước hàng lẻ';
 
     const summaryText = [
       `ĐƠN ĐẶT DÂY NHỰA PET ĐẶC RUỘT (${code})`,
@@ -848,25 +866,57 @@ document.addEventListener('DOMContentLoaded', () => {
       `Địa chỉ: ${address}`,
       `Sản phẩm:`,
       ...lines,
-      `Tổng tạm tính: ${formatVND(subtotal)} (${allFree ? 'Bao ship toàn quốc' : 'Kho báo cước hàng lẻ'})`,
+      `Tổng tạm tính: ${formatVND(subtotal)} (${shippingText})`,
       note ? `Ghi chú: ${note}` : null
     ]
       .filter(Boolean)
       .join('\n');
 
-    if (SHOP_CONFIG.webhookUrl) {
-      try {
-        fetch(SHOP_CONFIG.webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, name, phone, address, note, items: cartItems, subtotal })
-        }).catch(() => {});
-      } catch {
-        // Ignore network errors
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.classList.add('is-loading');
+      submitBtn.innerHTML = '<span>ĐANG GỬI ĐƠN HÀNG VỀ KHO...</span>';
+    }
+
+    let savedToSheet = false;
+    try {
+      const resp = await fetch(SHOP_CONFIG.orderApiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          name,
+          phone,
+          address,
+          note,
+          items: itemDetails,
+          subtotal,
+          shippingText,
+          sourceUrl: window.location.href
+        })
+      });
+      if (resp.ok) {
+        const result = await resp.json().catch(() => ({}));
+        savedToSheet = Boolean(result.savedToSheet);
+      }
+    } catch {
+      // Fallback gracefully to Zalo modal if offline or local static preview
+      savedToSheet = false;
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-loading');
+        submitBtn.innerHTML = originalBtnHtml;
       }
     }
 
-    openOrderModal(code, summaryText);
+    if (savedToSheet) {
+      e.target.reset();
+    }
+
+    openOrderModal(code, summaryText, savedToSheet);
   });
 
   // Modal controls

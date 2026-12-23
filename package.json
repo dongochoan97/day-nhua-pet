@@ -1,0 +1,8 @@
+{
+  "name": "day-nhua-pet",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/functions": "^3.10.0"
+  }
+}
