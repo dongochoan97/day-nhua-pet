@@ -92,14 +92,22 @@ export async function POST(request) {
       signal: AbortSignal.timeout(15000)
     });
 
+    const upstreamText = await upstream.text().catch(() => '');
+    let upstreamJson = null;
+    try {
+      upstreamJson = JSON.parse(upstreamText);
+    } catch {
+      upstreamJson = null;
+    }
+
+    const sheetOk = upstream.ok && Boolean(upstreamJson?.ok);
     const sheetDuration = performance.now() - sheetStart;
     metric('orders.sheet_duration_ms', sheetDuration, {
-      outcome: upstream.ok ? 'success' : 'http_error'
+      outcome: sheetOk ? 'success' : 'http_error'
     });
 
-    if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => '');
-      console.error('[SHEET_WEBHOOK_ERROR]', upstream.status, errText.slice(0, 300));
+    if (!sheetOk) {
+      console.error('[SHEET_WEBHOOK_ERROR]', upstream.status, upstreamText.slice(0, 300));
       metric('orders.submitted', 1, { outcome: 'sheet_error' });
       return Response.json({
         ok: true,
@@ -115,6 +123,7 @@ export async function POST(request) {
     return Response.json({
       ok: true,
       savedToSheet: true,
+      sheetRow: upstreamJson.row ?? null,
       code
     });
   } catch (err) {
